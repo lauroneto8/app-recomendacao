@@ -1,0 +1,576 @@
+import pandas as pd
+import numpy as np
+from flask import Flask, request, session, render_template_string, redirect, url_for
+import secrets
+
+# Define a Flask application
+app = Flask(__name__)
+# A chave secreta é necessária para usar a sessão do Flask
+app.secret_key = secrets.token_hex(16)
+
+# --- Base de Dados de Filmes (Simulação em Memória) ---
+# Em um ambiente real, esta base de dados viria de uma fonte externa ou de um banco de dados.
+# URLs de posters de filmes são placeholders públicos.
+
+mock_movies = [
+    {'id': 1, 'title': 'O Poderoso Chefão', 'genres': ['Crime', 'Drama'], 'poster': 'https://image.tmdb.org/t/p/w500/3oFHjY0Tz6N6Q6y9f9oE6O6R8Yk.jpg'},
+    {'id': 2, 'title': 'Pulp Fiction', 'genres': ['Crime', 'Drama', 'Comédia'], 'poster': 'https://image.tmdb.org/t/p/w500/r5H2lq2hE1QcTqf3kRzBfCj00y8.jpg'},
+    {'id': 3, 'title': 'Forrest Gump', 'genres': ['Drama', 'Romance'], 'poster': 'https://image.tmdb.org/t/p/w500/yE5H45Lw3yCjJt42xH5x8WzX4u8.jpg'},
+    {'id': 4, 'title': 'A Origem', 'genres': ['Ficção Científica', 'Ação', 'Suspense'], 'poster': 'https://image.tmdb.org/t/p/w500/yE5H45Lw3yCjJt42xH5x8WzX4u8.jpg'},
+    {'id': 5, 'title': 'Interestelar', 'genres': ['Ficção Científica', 'Aventura'], 'poster': 'https://image.tmdb.org/t/p/w500/vL5lrY4h5j049wQj2p1Y8Kx8q0o.jpg'},
+    {'id': 6, 'title': 'O Senhor dos Anéis: A Sociedade do Anel', 'genres': ['Fantasia', 'Aventura'], 'poster': 'https://image.tmdb.org/t/p/w500/xVqR5Bq4x6j2x9J7qL8y9R5B5n5.jpg'},
+    {'id': 7, 'title': 'Matrix', 'genres': ['Ficção Científica', 'Ação'], 'poster': 'https://image.tmdb.org/t/p/w500/n8Z16h02z80V6XW55r4Q8M5V5i5.jpg'},
+    {'id': 8, 'title': 'Vingadores: Ultimato', 'genres': ['Ação', 'Aventura', 'Ficção Científica'], 'poster': 'https://image.tmdb.org/t/p/w500/p1J5r1sLz8mF6C6j3K8h5n5V6s5.jpg'},
+    {'id': 9, 'title': 'Parasita', 'genres': ['Comédia', 'Drama', 'Suspense'], 'poster': 'https://image.tmdb.org/t/p/w500/f8U4J5F74kS2n1P1c5j2d7o4o9x.jpg'},
+    {'id': 10, 'title': 'Cidade de Deus', 'genres': ['Crime', 'Drama'], 'poster': 'https://image.tmdb.org/t/p/w500/xVqR5Bq4x6j2x9J7qL8y9R5B5n5.jpg'},
+    {'id': 11, 'title': 'O Iluminado', 'genres': ['Terror', 'Suspense'], 'poster': 'https://image.tmdb.org/t/p/w500/3oFHjY0Tz6N6Q6y9f9oE6O6R8Yk.jpg'},
+    {'id': 12, 'title': 'Toy Story', 'genres': ['Animação', 'Comédia', 'Aventura'], 'poster': 'https://image.tmdb.org/t/p/w500/yE5H45Lw3yCjJt42xH5x8WzX4u8.jpg'},
+    {'id': 13, 'title': 'A Viagem de Chihiro', 'genres': ['Animação', 'Fantasia'], 'poster': 'https://image.tmdb.org/t/p/w500/r5H2lq2hE1QcTqf3kRzBfCj00y8.jpg'},
+    {'id': 14, 'title': 'A Chegada', 'genres': ['Ficção Científica', 'Drama'], 'poster': 'https://image.tmdb.org/t/p/w500/p1J5r1sLz8mF6C6j3K8h5n5V6s5.jpg'},
+    {'id': 15, 'title': 'O Resgate do Soldado Ryan', 'genres': ['Guerra', 'Drama'], 'poster': 'https://image.tmdb.org/t/p/w500/f8U4J5F74kS2n1P1c5j2d7o4o9x.jpg'},
+    {'id': 16, 'title': 'Mad Max: Estrada da Fúria', 'genres': ['Ação', 'Ficção Científica', 'Aventura'], 'poster': 'https://image.tmdb.org/t/p/w500/vL5lrY4h5j049wQj2p1Y8Kx8q0o.jpg'},
+]
+
+# Gêneros de filmes para o cadastro
+ALL_GENRES = sorted(list(set(g for movie in mock_movies for g in movie['genres'])))
+
+# Converte a lista de dicionários para um DataFrame do Pandas para facilitar o manuseio
+movies_df = pd.DataFrame(mock_movies)
+movies_df.set_index('id', inplace=True)
+movies_df['popularity'] = np.random.randint(10, 100, len(movies_df)) # Simula popularidade
+
+# Função Sigmoide para o "porcentagem de gostar"
+def sigmoid(x):
+    return 1 / (1 + np.exp(-x))
+
+# --- Lógica de Recomendação (Algoritmo de simulação) ---
+def get_recommendations(user_id):
+    if 'user_ratings' not in session or not session['user_ratings']:
+        # Recomendação inicial: mais populares ou por gênero do perfil
+        if 'profile_genres' in session:
+            profile_genres = session['profile_genres']
+            filtered_movies = movies_df[movies_df['genres'].apply(lambda g: any(genre in g for genre in profile_genres))]
+            if not filtered_movies.empty:
+                return filtered_movies.sort_values(by='popularity', ascending=False).head(10).to_dict('records')
+        
+        # Se não houver avaliações ou gêneros, recomenda os 10 mais populares
+        return movies_df.sort_values(by='popularity', ascending=False).head(10).to_dict('records')
+
+    # Base de Dados de Avaliações (simulação)
+    user_ratings = session['user_ratings']
+    ratings_df = pd.DataFrame([{'user_id': user_id, 'movie_id': mid, 'rating': r} for mid, r in user_ratings.items()])
+    all_ratings = ratings_df.pivot_table(index='user_id', columns='movie_id', values='rating').fillna(0)
+
+    # Cria uma matriz de similaridade de itens
+    item_similarity = all_ratings.T.corr()
+
+    # Recomendações baseadas na similaridade de itens
+    user_rated_movies = ratings_df[ratings_df['user_id'] == user_id]['movie_id'].tolist()
+    
+    recommendations = {}
+    for movie_id in user_rated_movies:
+        if movie_id in item_similarity:
+            sim_scores = item_similarity[movie_id].sort_values(ascending=False)
+            for similar_movie_id, score in sim_scores.items():
+                # Evita recomendar o próprio filme ou filmes já avaliados
+                if similar_movie_id not in user_rated_movies:
+                    # Adiciona pontuação ao dicionário de recomendações
+                    if similar_movie_id not in recommendations:
+                        recommendations[similar_movie_id] = 0
+                    recommendations[similar_movie_id] += score * user_ratings[movie_id]
+
+    # Converte os resultados em uma lista de filmes recomendados
+    recommended_movie_ids = sorted(recommendations, key=recommendations.get, reverse=True)
+    
+    # Penaliza a similaridade e a repetição
+    final_recommendations = []
+    seen_ids = set(user_rated_movies)
+    for movie_id in recommended_movie_ids:
+        if movie_id not in seen_ids:
+            movie = movies_df.loc[movie_id].to_dict()
+            # Calcula a probabilidade de gostar usando a sigmoide
+            movie['probability'] = round(sigmoid(recommendations[movie_id]) * 100, 2)
+            # Motivo da recomendação (simulação)
+            movie['reason'] = f'Similar aos filmes que você avaliou, como {movies_df.loc[user_rated_movies[0]]["title"]}.'
+            final_recommendations.append(movie)
+            seen_ids.add(movie_id)
+            if len(final_recommendations) >= 10: break
+
+    # Se não houver recomendações, retorna os 10 mais populares
+    if not final_recommendations:
+        final_recommendations = movies_df.sort_values(by='popularity', ascending=False).head(10).to_dict('records')
+
+    return final_recommendations
+
+# --- Rotas da Aplicação ---
+@app.route('/', methods=['GET', 'POST'])
+def index():
+    if request.method == 'POST':
+        # Rota de cadastro
+        session['user_profile'] = {
+            'name': request.form['name'],
+            'age': request.form['age'],
+            'genres': request.form.getlist('genres')
+        }
+        session['user_ratings'] = {}
+        session['watchlist'] = []
+        session['user_notes'] = {}
+        return redirect(url_for('home'))
+
+    # Verifica se o usuário já está logado
+    if 'user_profile' in session:
+        return redirect(url_for('home'))
+
+    # HTML para a página de cadastro
+    return render_template_string(REGISTRATION_HTML)
+
+@app.route('/home')
+def home():
+    if 'user_profile' not in session:
+        return redirect(url_for('index'))
+    
+    user_profile = session['user_profile']
+    recommendations = get_recommendations(user_profile['name'])
+    
+    return render_template_string(MAIN_APP_HTML,
+                                 user_profile=user_profile,
+                                 recommendations=recommendations,
+                                 all_genres=ALL_GENRES,
+                                 all_movies=movies_df.to_dict('records'))
+
+@app.route('/api/rate', methods=['POST'])
+def api_rate():
+    data = request.json
+    movie_id = int(data['movie_id'])
+    rating = int(data['rating'])
+    
+    # Atualiza a nota do filme
+    session['user_ratings'][movie_id] = rating
+    session.modified = True
+    
+    # Se a nota é 4 ou 5, adiciona um "motivo" para a recomendação.
+    if rating >= 4:
+        movie_genres = movies_df.loc[movie_id]['genres']
+        for genre in movie_genres:
+            if genre not in session['user_notes']:
+                session['user_notes'][genre] = []
+            session['user_notes'][genre].append(f'Você gostou de {movies_df.loc[movie_id]["title"]}.')
+            session.modified = True
+    
+    return {'status': 'success'}
+
+@app.route('/api/watchlist', methods=['POST'])
+def api_watchlist():
+    data = request.json
+    movie_id = int(data['movie_id'])
+    if movie_id not in session['watchlist']:
+        session['watchlist'].append(movie_id)
+        session.modified = True
+        return {'status': 'added'}
+    else:
+        session['watchlist'].remove(movie_id)
+        session.modified = True
+        return {'status': 'removed'}
+
+@app.route('/logout')
+def logout():
+    session.clear()
+    return redirect(url_for('index'))
+
+
+# --- HTML/CSS/JS Embutidos (Template String) ---
+
+REGISTRATION_HTML = """
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Cadastro - App de Filmes</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap');
+        body { font-family: 'Inter', sans-serif; }
+    </style>
+</head>
+<body class="bg-slate-900 text-gray-100 flex items-center justify-center min-h-screen p-4">
+    <div class="bg-slate-800 p-8 md:p-12 rounded-2xl shadow-lg w-full max-w-md">
+        <h1 class="text-3xl md:text-4xl font-bold mb-6 text-center text-orange-400">Bem-vindo(a)</h1>
+        <p class="text-center text-gray-400 mb-8">Por favor, preencha seus dados para começar a receber recomendações personalizadas.</p>
+        <form action="/" method="post" class="space-y-6">
+            <div>
+                <label for="name" class="block text-sm font-medium text-gray-300">Seu Nome</label>
+                <input type="text" id="name" name="name" required class="mt-1 block w-full px-4 py-2 bg-slate-700 border border-slate-600 rounded-lg shadow-sm focus:outline-none focus:ring-orange-500 focus:border-orange-500 transition duration-300">
+            </div>
+            <div>
+                <label for="age" class="block text-sm font-medium text-gray-300">Sua Idade</label>
+                <input type="number" id="age" name="age" required class="mt-1 block w-full px-4 py-2 bg-slate-700 border border-slate-600 rounded-lg shadow-sm focus:outline-none focus:ring-orange-500 focus:border-orange-500 transition duration-300">
+            </div>
+            <div>
+                <label class="block text-sm font-medium text-gray-300 mb-2">Seus Gêneros Preferidos</label>
+                <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                    {% for genre in all_genres %}
+                    <label class="flex items-center text-sm cursor-pointer select-none">
+                        <input type="checkbox" name="genres" value="{{ genre }}" class="form-checkbox h-4 w-4 text-orange-600 rounded border-gray-400 bg-slate-700 focus:ring-orange-500 transition duration-300">
+                        <span class="ml-2 text-gray-300">{{ genre }}</span>
+                    </label>
+                    {% endfor %}
+                </div>
+            </div>
+            <button type="submit" class="w-full bg-orange-600 hover:bg-orange-700 text-white font-bold py-3 px-6 rounded-lg shadow-lg focus:outline-none focus:ring-2 focus:ring-orange-500 focus:ring-offset-2 focus:ring-offset-slate-800 transition duration-300 transform hover:scale-105">
+                Começar
+            </button>
+        </form>
+    </div>
+</body>
+</html>
+"""
+
+MAIN_APP_HTML = """
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>App de Filmes</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/Fuzzy.js/1.0.0/fuzzy.min.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap');
+        body { font-family: 'Inter', sans-serif; }
+        .tab-content { display: none; }
+        .tab-content.active { display: block; }
+        .rating-star { cursor: pointer; }
+        .rating-star.filled { color: gold; }
+        .rating-modal {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(0, 0, 0, 0.75);
+            display: none;
+            justify-content: center;
+            align-items: center;
+            z-index: 1000;
+        }
+        .rating-modal.active { display: flex; }
+    </style>
+</head>
+<body class="bg-slate-900 text-gray-100">
+    <header class="bg-slate-800 py-4 px-6 md:px-12 flex justify-between items-center shadow-md sticky top-0 z-50">
+        <h1 class="text-xl md:text-2xl font-bold text-orange-400">App de Filmes</h1>
+        <div class="flex items-center space-x-4">
+            <span class="text-sm font-medium text-gray-300 hidden md:block">Olá, {{ user_profile.name }}</span>
+            <a href="/logout" class="bg-red-600 hover:bg-red-700 text-white text-sm font-bold py-2 px-4 rounded-lg transition duration-300">Sair</a>
+        </div>
+    </header>
+
+    <main class="container mx-auto px-4 py-8 md:py-12">
+        <!-- Navegação Principal -->
+        <nav class="flex justify-center md:justify-start space-x-2 md:space-x-4 mb-8 overflow-x-auto">
+            <button onclick="showTab('inicio')" class="tab-button bg-slate-700 hover:bg-slate-600 text-gray-200 px-4 py-2 rounded-lg font-medium transition duration-300">Início</button>
+            <button onclick="showTab('recomendados')" class="tab-button bg-slate-700 hover:bg-slate-600 text-gray-200 px-4 py-2 rounded-lg font-medium transition duration-300">Recomendados</button>
+            <button onclick="showTab('explorar')" class="tab-button bg-slate-700 hover:bg-slate-600 text-gray-200 px-4 py-2 rounded-lg font-medium transition duration-300">Explorar</button>
+            <button onclick="showTab('minha-lista')" class="tab-button bg-slate-700 hover:bg-slate-600 text-gray-200 px-4 py-2 rounded-lg font-medium transition duration-300">Minha Lista</button>
+            <button onclick="showTab('minhas-notas')" class="tab-button bg-slate-700 hover:bg-slate-600 text-gray-200 px-4 py-2 rounded-lg font-medium transition duration-300">Minhas Notas</button>
+            <button onclick="showTab('busca')" class="tab-button bg-slate-700 hover:bg-slate-600 text-gray-200 px-4 py-2 rounded-lg font-medium transition duration-300">Busca</button>
+        </nav>
+
+        <!-- Conteúdo das Páginas -->
+        <div id="inicio" class="tab-content active">
+            <h2 class="text-3xl font-bold mb-6 text-gray-200">Bem-vindo(a), {{ user_profile.name }}!</h2>
+            <p class="text-gray-400 mb-8">Navegue pelas abas para encontrar o filme ideal para você.</p>
+        </div>
+
+        <div id="recomendados" class="tab-content">
+            <h2 class="text-3xl font-bold mb-6 text-gray-200">Recomendações para Você</h2>
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+                {% for movie in recommendations %}
+                <div class="movie-card bg-slate-800 rounded-2xl shadow-lg overflow-hidden flex flex-col items-center p-4 text-center">
+                    <img src="{{ movie.poster }}" alt="Poster de {{ movie.title }}" onerror="this.onerror=null;this.src='https://placehold.co/400x600/1e293b/d1d5db?text=Poster+Não+Encontrado'" class="rounded-lg mb-4 w-full h-auto object-cover max-w-[200px]">
+                    <h3 class="text-xl font-semibold text-gray-100 mb-2">{{ movie.title }}</h3>
+                    <p class="text-sm font-medium text-green-400 mb-1">{{ movie.probability }}% de você gostar</p>
+                    <p class="text-xs text-gray-400 mb-4">{{ movie.reason }}</p>
+                    <div class="flex items-center space-x-2 mb-4">
+                        <span class="text-sm text-gray-400">Sua Nota:</span>
+                        <div class="rating-stars flex space-x-1" data-movie-id="{{ movie.id }}">
+                            {% set my_rating = session['user_ratings'].get(movie.id, 0) %}
+                            {% for i in range(1, 6) %}
+                            <span class="rating-star text-2xl" data-rating="{{ i }}" style="color: {{ 'gold' if i <= my_rating else 'gray' }}">★</span>
+                            {% endfor %}
+                        </div>
+                    </div>
+                    <button onclick="addToWatchlist({{ movie.id }})" class="bg-orange-600 hover:bg-orange-700 text-white font-bold py-2 px-4 rounded-lg transition duration-300 text-sm">Adicionar à Lista</button>
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+
+        <div id="explorar" class="tab-content">
+            <h2 class="text-3xl font-bold mb-6 text-gray-200">Explorar Filmes</h2>
+            <div class="flex flex-wrap items-center space-x-4 mb-6">
+                <span class="text-gray-300">Filtrar por Gênero:</span>
+                <select id="genre-filter" class="bg-slate-700 text-gray-200 px-3 py-2 rounded-lg">
+                    <option value="">Todos</option>
+                    {% for genre in all_genres %}
+                    <option value="{{ genre }}">{{ genre }}</option>
+                    {% endfor %}
+                </select>
+                <span class="text-gray-300">Ordenar por:</span>
+                <select id="sort-by" class="bg-slate-700 text-gray-200 px-3 py-2 rounded-lg">
+                    <option value="popularity">Popularidade</option>
+                    <option value="title">Título (A-Z)</option>
+                </select>
+            </div>
+            <div id="movie-list" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+                <!-- Filmes serão injetados aqui via JS -->
+            </div>
+        </div>
+
+        <div id="minha-lista" class="tab-content">
+            <h2 class="text-3xl font-bold mb-6 text-gray-200">Minha Lista (Assistir Mais Tarde)</h2>
+            <div id="watchlist-movies" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+                <!-- Filmes da lista serão injetados aqui via JS -->
+            </div>
+            {% if not session.watchlist %}
+            <p class="text-gray-400 text-center mt-8">Sua lista está vazia. Adicione filmes para assisti-los depois!</p>
+            {% endif %}
+        </div>
+        
+        <div id="minhas-notas" class="tab-content">
+            <h2 class="text-3xl font-bold mb-6 text-gray-200">Minhas Notas e Gêneros Preferidos</h2>
+            <div id="rated-movies" class="mb-8">
+                <h3 class="text-xl font-semibold text-gray-200 mb-4">Filmes que Você Avaliou</h3>
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+                    <!-- Filmes avaliados serão injetados aqui via JS -->
+                </div>
+            </div>
+            <div id="genre-notes">
+                <h3 class="text-xl font-semibold text-gray-200 mb-4">Notas por Gênero</h3>
+                {% if session.user_notes %}
+                <ul class="space-y-4">
+                    {% for genre, notes in session.user_notes.items() %}
+                    <li class="bg-slate-800 p-4 rounded-lg shadow-lg">
+                        <h4 class="font-bold text-lg text-orange-400">{{ genre }}</h4>
+                        <ul class="list-disc list-inside mt-2 text-gray-300 space-y-1">
+                            {% for note in notes %}
+                            <li>{{ note }}</li>
+                            {% endfor %}
+                        </ul>
+                    </li>
+                    {% endfor %}
+                </ul>
+                {% else %}
+                <p class="text-gray-400">Avalie filmes para ver suas notas por gênero aqui.</p>
+                {% endif %}
+            </div>
+        </div>
+
+        <div id="busca" class="tab-content">
+            <h2 class="text-3xl font-bold mb-6 text-gray-200">Busca</h2>
+            <div class="mb-6">
+                <input type="text" id="search-input" placeholder="Buscar por título..." class="w-full px-4 py-2 bg-slate-700 border border-slate-600 rounded-lg shadow-sm focus:outline-none focus:ring-orange-500 focus:border-orange-500 transition duration-300 text-gray-100">
+            </div>
+            <div id="search-results" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+                <!-- Resultados da busca serão injetados aqui via JS -->
+            </div>
+        </div>
+    </main>
+
+    <!-- Modal de Avaliação -->
+    <div id="rating-modal" class="rating-modal">
+        <div class="bg-slate-800 p-8 rounded-2xl shadow-xl text-center">
+            <h3 class="text-2xl font-bold mb-4 text-gray-100" id="modal-movie-title"></h3>
+            <p class="text-gray-400 mb-4">Avalie este filme:</p>
+            <div class="flex justify-center space-x-2 text-3xl mb-6" id="modal-rating-stars">
+                <!-- Estrelas do modal serão injetadas via JS -->
+            </div>
+            <button onclick="closeRatingModal()" class="bg-orange-600 hover:bg-orange-700 text-white font-bold py-2 px-4 rounded-lg transition duration-300">Fechar</button>
+        </div>
+    </div>
+
+    <script>
+        const movies = {{ all_movies | tojson }};
+        const watchlist = {{ session.watchlist | tojson }};
+        const userRatings = {{ session.user_ratings | tojson }};
+
+        document.addEventListener('DOMContentLoaded', () => {
+            showTab('recomendados');
+            renderAllMovies();
+            renderWatchlist();
+            renderRatedMovies();
+        });
+
+        function showTab(tabId) {
+            document.querySelectorAll('.tab-button').forEach(btn => btn.classList.remove('bg-orange-600', 'text-white'));
+            document.querySelector(`[onclick="showTab('${tabId}')"]`).classList.add('bg-orange-600', 'text-white');
+            document.querySelectorAll('.tab-content').forEach(content => content.classList.remove('active'));
+            document.getElementById(tabId).classList.add('active');
+
+            if (tabId === 'minha-lista') { renderWatchlist(); }
+            if (tabId === 'minhas-notas') { renderRatedMovies(); }
+            if (tabId === 'explorar') { renderAllMovies(); }
+        }
+
+        // Funções para renderizar o conteúdo dinâmico
+        function renderMovieCard(movie, showRating = true) {
+            const myRating = userRatings[movie.id] || 0;
+            const ratingStars = showRating ? `
+                <div class="flex items-center space-x-2 mb-4">
+                    <span class="text-sm text-gray-400">Sua Nota:</span>
+                    <div class="rating-stars flex space-x-1" data-movie-id="${movie.id}">
+                        ${[1, 2, 3, 4, 5].map(i => `<span class="rating-star text-2xl cursor-pointer ${i <= myRating ? 'filled' : ''}" data-rating="${i}">★</span>`).join('')}
+                    </div>
+                </div>` : '';
+
+            return `
+                <div class="movie-card bg-slate-800 rounded-2xl shadow-lg overflow-hidden flex flex-col items-center p-4 text-center">
+                    <img src="${movie.poster}" alt="Poster de ${movie.title}" onerror="this.onerror=null;this.src='https://placehold.co/400x600/1e293b/d1d5db?text=Poster+Não+Encontrado'" class="rounded-lg mb-4 w-full h-auto object-cover max-w-[200px]">
+                    <h3 class="text-xl font-semibold text-gray-100 mb-2">${movie.title}</h3>
+                    ${ratingStars}
+                    <button onclick="toggleWatchlist(${movie.id})" class="bg-orange-600 hover:bg-orange-700 text-white font-bold py-2 px-4 rounded-lg transition duration-300 text-sm">
+                        ${watchlist.includes(movie.id) ? 'Remover da Lista' : 'Adicionar à Lista'}
+                    </button>
+                </div>
+            `;
+        }
+
+        function renderAllMovies() {
+            const container = document.getElementById('movie-list');
+            container.innerHTML = movies.map(movie => renderMovieCard(movie)).join('');
+            setupRatingListeners(container);
+        }
+
+        function renderWatchlist() {
+            const container = document.getElementById('watchlist-movies');
+            const watchlistMovies = movies.filter(m => watchlist.includes(m.id));
+            container.innerHTML = watchlistMovies.map(movie => renderMovieCard(movie, false)).join('');
+        }
+        
+        function renderRatedMovies() {
+            const container = document.querySelector('#rated-movies .grid');
+            const ratedMovies = movies.filter(m => m.id in userRatings);
+            container.innerHTML = ratedMovies.map(movie => {
+                const myRating = userRatings[movie.id] || 0;
+                return `
+                    <div class="movie-card bg-slate-800 rounded-2xl shadow-lg overflow-hidden flex flex-col items-center p-4 text-center">
+                        <img src="${movie.poster}" alt="Poster de ${movie.title}" onerror="this.onerror=null;this.src='https://placehold.co/400x600/1e293b/d1d5db?text=Poster+Não+Encontrado'" class="rounded-lg mb-4 w-full h-auto object-cover max-w-[200px]">
+                        <h3 class="text-xl font-semibold text-gray-100 mb-2">${movie.title}</h3>
+                        <p class="text-sm font-medium text-gray-400">Sua nota: <span class="text-orange-400 font-bold">${myRating} / 5</span></p>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        // Funções de interação
+        function setupRatingListeners(container) {
+            container.querySelectorAll('.rating-stars').forEach(starsContainer => {
+                starsContainer.addEventListener('click', (e) => {
+                    const star = e.target;
+                    const movieId = starsContainer.dataset.movieId;
+                    const rating = star.dataset.rating;
+                    if (rating) {
+                        rateMovie(movieId, rating);
+                    }
+                });
+            });
+        }
+
+        function rateMovie(movieId, rating) {
+            fetch('/api/rate', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ movie_id: movieId, rating: rating })
+            }).then(() => {
+                const movieElement = document.querySelector(`[data-movie-id="${movieId}"]`);
+                if (movieElement) {
+                    movieElement.querySelectorAll('.rating-star').forEach(star => {
+                        const starRating = star.dataset.rating;
+                        if (starRating <= rating) {
+                            star.classList.add('filled');
+                            star.style.color = 'gold';
+                        } else {
+                            star.classList.remove('filled');
+                            star.style.color = 'gray';
+                        }
+                    });
+                }
+                // Recarrega a página para atualizar as recomendações, notas e etc.
+                location.reload();
+            }).catch(error => console.error('Erro ao avaliar o filme:', error));
+        }
+
+        function toggleWatchlist(movieId) {
+            fetch('/api/watchlist', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ movie_id: movieId })
+            }).then(response => response.json())
+            .then(data => {
+                const button = document.querySelector(`button[onclick="toggleWatchlist(${movieId})"]`);
+                if (data.status === 'added') {
+                    watchlist.push(movieId);
+                    button.textContent = 'Remover da Lista';
+                } else if (data.status === 'removed') {
+                    const index = watchlist.indexOf(movieId);
+                    if (index > -1) { watchlist.splice(index, 1); }
+                    button.textContent = 'Adicionar à Lista';
+                }
+                // Recarrega a página para atualizar a lista de filmes
+                location.reload();
+            }).catch(error => console.error('Erro ao atualizar lista:', error));
+        }
+        
+        // Função de busca
+        document.getElementById('search-input').addEventListener('input', (e) => {
+            const query = e.target.value.toLowerCase();
+            const resultsContainer = document.getElementById('search-results');
+            if (query.length < 2) {
+                resultsContainer.innerHTML = '<p class="text-center text-gray-400">Digite pelo menos 2 letras para buscar.</p>';
+                return;
+            }
+
+            const searchOptions = { keys: ['title', 'genres'], threshold: 0.4 };
+            const fuzzySearch = new FuzzySearch(movies, ['title']);
+            const results = fuzzySearch.search(query);
+
+            if (results.length > 0) {
+                resultsContainer.innerHTML = results.map(result => renderMovieCard(result.item)).join('');
+                setupRatingListeners(resultsContainer);
+            } else {
+                resultsContainer.innerHTML = '<p class="text-center text-gray-400">Nenhum resultado encontrado.</p>';
+            }
+        });
+        
+        // Filtrar e ordenar em 'Explorar'
+        document.getElementById('genre-filter').addEventListener('change', filterAndSortMovies);
+        document.getElementById('sort-by').addEventListener('change', filterAndSortMovies);
+
+        function filterAndSortMovies() {
+            const genre = document.getElementById('genre-filter').value;
+            const sortBy = document.getElementById('sort-by').value;
+            
+            let filteredMovies = movies;
+            if (genre) {
+                filteredMovies = movies.filter(movie => movie.genres.includes(genre));
+            }
+
+            if (sortBy === 'title') {
+                filteredMovies.sort((a, b) => a.title.localeCompare(b.title));
+            } else { // 'popularity'
+                filteredMovies.sort((a, b) => b.popularity - a.popularity);
+            }
+
+            const container = document.getElementById('movie-list');
+            container.innerHTML = filteredMovies.map(movie => renderMovieCard(movie)).join('');
+            setupRatingListeners(container);
+        }
+
+    </script>
+</body>
+</html>
+"""
+
+if __name__ == '__main__':
+    app.run(debug=True)
